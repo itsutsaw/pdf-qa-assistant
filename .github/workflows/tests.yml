@@ -1,0 +1,51 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"  # Same version as the Docker image.
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      # Tests are fully offline (fake embeddings and models), so no API key is needed.
+      - name: Run tests
+        run: python -m pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t pagecite-api .
+
+      # /health needs no Gemini key, so this proves the image starts without spending quota.
+      - name: Start container and check /health
+        run: |
+          docker run -d --name api -p 8000:8000 pagecite-api
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then
+              echo
+              echo "API is up"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "API did not start within 30 seconds"
+          exit 1
+
+      - name: Show container logs
+        if: always()
+        run: docker logs api || true
